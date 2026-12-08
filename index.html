@@ -2305,14 +2305,13 @@
   }
 
   // ======== POI 图层（MapLibre symbol layer） ========
-  // 分级：1 重要（建筑、食堂等）；2 一般；3 小型设施（AED、消防栓等，18 级以上显示，不参与聚合）
-  // 1、2 级 POI 按屏幕距离聚合为带数量的气泡，直到 18 级；
-  // 密集区域（如食堂）会一直显示数量，提示用户放大查看，而不是被碰撞检测悄悄隐藏
+  // 全部 POI 均参与按分组的屏幕距离聚合（直到 18 级），图标始终可见；
+  // 密集区域聚合为带数量的气泡，提示用户放大查看；
+  // 分级（tier 1 重要 / 2 一般 / 3 小型设施）仅用于文字标签的碰撞优先级
   const POI_CLUSTER_MAX_ZOOM = 18;
-  const POI_MINOR_MINZOOM = 18;
   // 每个分组一个聚合源：只合并同类 POI
   const POI_GROUPS = Object.keys(categoryGroups);
-  const POI_LAYERS = ['poi-minor', ...POI_GROUPS.map(g => `poi-points-${g}`), 'poi-selected'];
+  const POI_LAYERS = [...POI_GROUPS.map(g => `poi-points-${g}`), 'poi-selected'];
   let selectedPoi = null;
 
   // 双语名称：英文在上，中文较小在下；只有一种名称时只显示一行
@@ -2434,16 +2433,12 @@
     });
   }
 
-  function visiblePoiGroups() {
-    return Object.keys(groupStates).filter(g => groupStates[g]);
-  }
-
-  // 某分组的聚合数据：仅 1、2 级 POI；分组被隐藏时为空，保证气泡数量与可见内容一致
+  // 某分组的聚合数据：包含该分组全部 POI；分组被隐藏时为空，保证气泡数量与可见内容一致
   function clusterPoiData(group) {
     return {
       type: 'FeatureCollection',
       features: groupStates[group]
-        ? poiFeatures.filter(f => f.properties.tier < 3 && f.properties.group === group)
+        ? poiFeatures.filter(f => f.properties.group === group)
         : []
     };
   }
@@ -2452,11 +2447,6 @@
     if (!map.getLayer('poi-selected')) return;
     const notSelected = ['!=', ['get', 'index'], selectedPoi ?? -1];
     POI_GROUPS.forEach(g => map.setFilter(`poi-points-${g}`, ['all', ['!', ['has', 'point_count']], notSelected]));
-    map.setFilter('poi-minor', ['all',
-      ['==', ['get', 'tier'], 3],
-      ['in', ['get', 'group'], ['literal', visiblePoiGroups()]],
-      notSelected
-    ]);
     map.setFilter('poi-selected', ['==', ['get', 'index'], selectedPoi ?? -1]);
   }
 
@@ -2499,7 +2489,7 @@
   };
 
   function addPoiLayers() {
-    // 全部 POI（不聚合）：小型设施与选中状态使用
+    // 全部 POI（不聚合）：选中状态使用
     map.addSource('poi', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features: poiFeatures }
@@ -2521,17 +2511,6 @@
       'text-halo-color': 'rgba(255, 255, 255, 0.95)',
       'text-halo-width': 1.5
     };
-
-    // 先添加低优先级图层：碰撞检测时上层先放置
-    map.addLayer({
-      id: 'poi-minor',
-      type: 'symbol',
-      source: 'poi',
-      minzoom: POI_MINOR_MINZOOM,
-      filter: ['==', ['get', 'tier'], 3],
-      layout: POI_POINT_LAYOUT,
-      paint: textPaint
-    });
 
     // 单个 POI：图标始终显示（密集处已由聚合处理），仅名称在拥挤时隐藏
     POI_GROUPS.forEach(g => {
